@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-fullscreen">
+<meta name="apple-mobile-web-app-title" content="Change Capture">
+<title>Change Capture</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+
+html, body {
+  width:100%; height:100%;
+  background:#000; color:#eee;
+  font-family: ui-monospace, 'Courier New', monospace;
+  overflow:hidden; position:fixed;
+}
+
+#app { width:100%; height:100%; display:flex; flex-direction:column; }
+
+#topbar {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:10px 14px; border-bottom:1px solid #1c1c1c; flex-shrink:0;
+}
+.title { font-size:12px; letter-spacing:0.12em; color:#b0ff00; }
+.sub   { font-size:10px; color:#444; margin-top:2px; }
+
+#canvas-wrap {
+  position:relative; flex:1; overflow:hidden; background:#000;
+}
+
+#hidden-video {
+  position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;
+}
+
+canvas { width:100%; height:100%; display:block; }
+
+#placeholder {
+  position:absolute; inset:0;
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:12px; color:#444; font-size:13px; letter-spacing:0.05em; text-align:center; padding:20px;
+}
+#placeholder .hint { color:#b0ff00; }
+
+#controls {
+  display:flex; gap:8px; padding:10px 12px;
+  border-top:1px solid #1c1c1c; flex-shrink:0;
+  overflow-x:auto; -webkit-overflow-scrolling:touch;
+}
+#controls::-webkit-scrollbar { display:none; }
+
+button {
+  display:flex; align-items:center; gap:5px;
+  padding:9px 13px; border-radius:8px;
+  border:1px solid #2a2a2a; background:#111; color:#ccc;
+  font-family:inherit; font-size:12px; letter-spacing:0.04em;
+  cursor:pointer; white-space:nowrap; flex-shrink:0;
+  -webkit-appearance:none;
+}
+button:active { opacity:0.6; }
+button.primary { background:#b0ff00; color:#000; border-color:#b0ff00; font-weight:700; }
+button.active  { border-color:#b0ff00; color:#b0ff00; }
+button:disabled { opacity:0.25; pointer-events:none; }
+
+#settings-panel {
+  position:absolute; bottom:0; left:0; right:0;
+  background:#111; border-top:1px solid #222;
+  border-radius:14px 14px 0 0;
+  padding:16px 18px 40px;
+  transform:translateY(100%);
+  transition:transform 0.28s ease;
+  z-index:20; max-height:75vh; overflow-y:auto;
+}
+#settings-panel.open { transform:translateY(0); }
+
+.handle { width:32px; height:4px; background:#333; border-radius:2px; margin:0 auto 18px; }
+.stitle { font-size:10px; letter-spacing:0.12em; color:#444; text-transform:uppercase; margin-bottom:14px; }
+
+.row {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:11px 0; border-bottom:1px solid #1a1a1a;
+}
+.row:last-child { border:none; }
+.lbl { font-size:12px; color:#ccc; }
+.lbl small { display:block; font-size:10px; color:#444; margin-top:2px; }
+
+input[type=range] {
+  -webkit-appearance:none; width:120px; height:2px;
+  background:#2a2a2a; border-radius:2px; outline:none;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance:none; width:16px; height:16px;
+  border-radius:50%; background:#b0ff00; cursor:pointer;
+}
+.val { font-size:11px; color:#b0ff00; min-width:30px; text-align:right; }
+
+#status {
+  position:absolute; top:10px; left:50%; transform:translateX(-50%);
+  background:rgba(0,0,0,0.8); border:1px solid #222; border-radius:6px;
+  padding:4px 12px; font-size:11px; color:#b0ff00; letter-spacing:0.08em;
+  pointer-events:none; opacity:0; transition:opacity 0.2s; white-space:nowrap;
+}
+#status.show { opacity:1; }
+
+#rec-ind {
+  position:absolute; top:10px; right:10px;
+  display:none; align-items:center; gap:5px;
+  background:rgba(0,0,0,0.7); border-radius:6px;
+  padding:4px 10px; font-size:11px; color:#f44;
+}
+#rec-ind.show { display:flex; }
+.dot { width:7px; height:7px; border-radius:50%; background:#f44; animation:blink 1s step-end infinite; }
+@keyframes blink { 50%{opacity:0} }
+
+#dl-bar {
+  position:absolute; bottom:0; left:0; right:0;
+  display:none; gap:10px; padding:14px;
+  background:linear-gradient(transparent, rgba(0,0,0,0.95));
+}
+#dl-bar.show { display:flex; }
+
+#backdrop {
+  position:absolute; inset:0;
+  background:rgba(0,0,0,0.6); z-index:19; display:none;
+}
+#backdrop.show { display:block; }
+
+#file-input { display:none; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="topbar">
+    <div>
+      <div class="title">CHANGE CAPTURE</div>
+      <div class="sub">only motion rendered</div>
+    </div>
+    <button id="btn-settings">&#9881; settings</button>
+  </div>
+
+  <div id="canvas-wrap">
+    <video id="hidden-video" playsinline autoplay muted></video>
+    <canvas id="cv"></canvas>
+
+    <div id="placeholder">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#444" stroke-width="1.2">
+        <path d="M23 7l-7 5 7 5V7z"/>
+        <rect x="1" y="5" width="15" height="14" rx="2"/>
+      </svg>
+      tap <span class="hint">camera</span> below to begin
+    </div>
+
+    <div id="status"></div>
+    <div id="rec-ind"><div class="dot"></div>REC</div>
+
+    <div id="dl-bar">
+      <button class="primary" id="btn-dl" style="flex:1">&#8595; save recording</button>
+      <button id="btn-discard">discard</button>
+    </div>
+
+    <div id="backdrop"></div>
+
+    <div id="settings-panel">
+      <div class="handle"></div>
+      <div class="stitle">parameters</div>
+      <div class="row">
+        <div class="lbl">threshold<small>motion sensitivity</small></div>
+        <input type="range" id="s-threshold" min="15" max="150" value="60">
+        <span class="val" id="v-threshold">60</span>
+      </div>
+      <div class="row">
+        <div class="lbl">trail<small>ghost persistence</small></div>
+        <input type="range" id="s-trail" min="0" max="100" value="50">
+        <span class="val" id="v-trail">50</span>
+      </div>
+      <div class="row">
+        <div class="lbl">brightness<small>stroke alpha</small></div>
+        <input type="range" id="s-brightness" min="20" max="220" value="80">
+        <span class="val" id="v-brightness">80</span>
+      </div>
+      <div class="row">
+        <div class="lbl">step size<small>stroke spacing</small></div>
+        <input type="range" id="s-weight" min="2" max="12" value="6" step="1">
+        <span class="val" id="v-weight">6</span>
+      </div>
+      <div class="row">
+        <div class="lbl">color<small>hue tint (0 = white)</small></div>
+        <input type="range" id="s-hue" min="0" max="360" value="0">
+        <span class="val" id="v-hue">0&#176;</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="controls">
+    <button class="primary" id="btn-cam">&#9654; camera</button>
+    <button id="btn-flip" disabled>&#8635; flip</button>
+    <button id="btn-rec"  disabled>&#9210; record</button>
+    <button id="btn-upload">&#8593; upload</button>
+    <button id="btn-clear">&#10005; clear</button>
+  </div>
+
+</div>
+<input type="file" id="file-input" accept="video/*">
+
+<script>
+var canvas   = document.getElementById('cv');
+var ctx      = canvas.getContext('2d', { willReadFrequently: true });
+var video    = document.getElementById('hidden-video');
+var phEl     = document.getElementById('placeholder');
+var statEl   = document.getElementById('status');
+var recEl    = document.getElementById('rec-ind');
+var dlBar    = document.getElementById('dl-bar');
+var backdrop = document.getElementById('backdrop');
+var settings = document.getElementById('settings-panel');
+
+var stream      = null;
+var facingMode  = 'environment';
+var rafId       = null;
+var active      = false;
+var prevData    = null;
+var buf         = null;
+var lumaBuf     = null;
+var dirBuf      = null;
+var isRec       = false;
+var recorder    = null;
+var recChunks   = [];
+var recBlob     = null;
+
+var P = { threshold:60, trail:50, brightness:80, weight:6, hue:0 };
+
+// ----- Tiny value-noise (3D) — used to give each stroke an angle that varies
+// smoothly in space and drifts slowly in time. Same role p5.js's noise() plays
+// in Anna Zhang's original sketch.
+var _noiseGrid = null;
+function _initNoise() {
+  _noiseGrid = new Float32Array(256 * 256);
+  for (var i = 0; i < _noiseGrid.length; i++) _noiseGrid[i] = Math.random();
+}
+function _grid(xi, yi) { return _noiseGrid[((yi & 255) << 8) | (xi & 255)]; }
+function _smooth(t) { return t * t * (3 - 2 * t); }
+function noise2D(x, y) {
+  if (!_noiseGrid) _initNoise();
+  var x0 = Math.floor(x), y0 = Math.floor(y);
+  var xf = _smooth(x - x0), yf = _smooth(y - y0);
+  var v00 = _grid(x0, y0),     v10 = _grid(x0 + 1, y0);
+  var v01 = _grid(x0, y0 + 1), v11 = _grid(x0 + 1, y0 + 1);
+  return (v00 * (1 - xf) + v10 * xf) * (1 - yf) +
+         (v01 * (1 - xf) + v11 * xf) * yf;
+}
+function noise3D(x, y, z) {
+  var z0 = Math.floor(z), zf = _smooth(z - z0);
+  // Two 2D slices offset in y so they're decorrelated, lerp by z fraction.
+  var a = noise2D(x, y + z0 * 71.7);
+  var b = noise2D(x, y + (z0 + 1) * 71.7);
+  return a * (1 - zf) + b * zf;
+}
+
+// ----- Persistent stroke buffer (never cleared — only faded each frame)
+var gfx = null, gfxCtx = null;
+function ensureGfx(w, h) {
+  if (!gfx || gfx.width !== w || gfx.height !== h) {
+    gfx = document.createElement('canvas');
+    gfx.width = w; gfx.height = h;
+    gfxCtx = gfx.getContext('2d');
+    gfxCtx.fillStyle = '#000';
+    gfxCtx.fillRect(0, 0, w, h);
+  }
+}
+function resetGfx() {
+  if (gfxCtx) {
+    gfxCtx.globalCompositeOperation = 'source-over';
+    gfxCtx.fillStyle = '#000';
+    gfxCtx.fillRect(0, 0, gfx.width, gfx.height);
+  }
+}
+
+var frameTick = 0;
+
+// Sliders
+function bindSlider(sid, key, vid, fmt) {
+  var s = document.getElementById(sid);
+  var v = document.getElementById(vid);
+  s.addEventListener('input', function() {
+    P[key] = parseFloat(s.value);
+    v.textContent = fmt ? fmt(s.value) : s.value;
+  });
+}
+bindSlider('s-threshold', 'threshold', 'v-threshold');
+bindSlider('s-trail',     'trail',     'v-trail');
+bindSlider('s-brightness','brightness','v-brightness');
+bindSlider('s-weight',    'weight',    'v-weight');
+bindSlider('s-hue',       'hue',       'v-hue', function(v){ return v + '\u00b0'; });
+
+// Settings panel
+document.getElementById('btn-settings').addEventListener('click', function() {
+  settings.classList.add('open');
+  backdrop.classList.add('show');
+});
+backdrop.addEventListener('click', function() {
+  settings.classList.remove('open');
+  backdrop.classList.remove('show');
+});
+
+// Toast
+var stTimer;
+function toast(msg, persist) {
+  statEl.textContent = msg;
+  statEl.classList.add('show');
+  clearTimeout(stTimer);
+  if (!persist) stTimer = setTimeout(function(){ statEl.classList.remove('show'); }, 2000);
+}
+
+// Resize canvas
+function resize() {
+  var wrap = document.getElementById('canvas-wrap');
+  canvas.width  = wrap.clientWidth;
+  canvas.height = wrap.clientHeight;
+  prevData = null; buf = null;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Offscreen canvas
+var offC = null, offX = null;
+function getOff(w, h) {
+  if (!offC || offC.width !== w || offC.height !== h) {
+    offC = document.createElement('canvas');
+    offC.width = w; offC.height = h;
+    offX = offC.getContext('2d', { willReadFrequently: true });
+  }
+  return offX;
+}
+
+// Core frame processing — Anna-Zhang-style oriented strokes on a persistent
+// additive trail buffer. Each frame:
+//   1) gently fade the trail buffer with a translucent black fill,
+//   2) for every grid cell with motion above threshold, draw one short line
+//      whose angle is sampled from a smooth 3D noise field,
+//   3) blit the buffer to the visible canvas.
+function processFrame(src) {
+  var W = canvas.width, H = canvas.height;
+  var step = Math.max(2, Math.round(P.weight));
+
+  ensureGfx(W, H);
+
+  // Low-res sample grid for motion detection
+  var vw = Math.max(2, Math.floor(W / step));
+  var vh = Math.max(2, Math.floor(H / step));
+  var ox = getOff(vw, vh);
+  ox.imageSmoothingEnabled = true;
+  ox.save();
+  if (stream && facingMode === 'user') { ox.translate(vw, 0); ox.scale(-1, 1); }
+  ox.drawImage(src, 0, 0, vw, vh);
+  ox.restore();
+
+  var cur = ox.getImageData(0, 0, vw, vh).data;
+  if (!prevData || prevData.length !== cur.length) {
+    prevData = new Uint8ClampedArray(cur);
+    return;
+  }
+
+  var thr  = P.threshold;          // sum-of-channels diff threshold (matches Anna's 60 default)
+  var hue  = P.hue;
+  // Anna's exponential decay curve: trail 0.5 → alpha 15, 0 → 50, 1 → 2
+  var t01  = P.trail / 100;
+  var decayAlpha = Math.max(2, Math.round(15 * Math.pow(50/15, (0.5 - t01) * 2))) / 255;
+  // Stroke alpha (Anna uses raw 0–255 alpha; her default is 80)
+  var strokeAlpha = P.brightness / 255;
+  var ns   = 0.02;                 // Anna's default noise scale
+  frameTick++;
+
+  // 1) Fade the persistent buffer
+  gfxCtx.globalCompositeOperation = 'source-over';
+  gfxCtx.fillStyle = 'rgba(0,0,0,' + decayAlpha.toFixed(4) + ')';
+  gfxCtx.fillRect(0, 0, W, H);
+
+  // 2) Additive strokes for new motion
+  gfxCtx.globalCompositeOperation = 'lighter';
+  gfxCtx.lineCap = 'butt';
+
+  var r, g, b;
+  if (hue === 0) { r = g = b = 255; }
+  else {
+    var rgb = hslToRgb(hue / 360, 1, 0.55);
+    r = rgb[0]; g = rgb[1]; b = rgb[2];
+  }
+  gfxCtx.strokeStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + strokeAlpha.toFixed(4) + ')';
+
+  // Anna's stroke-weight range at default: 0.5 → 2.0. Bucket into 4 widths so we
+  // can batch path construction (changing lineWidth per segment is expensive).
+  var t = frameTick * 0.01;
+  var segLen = 5;                  // Anna's hard-coded 5px segment length
+  var WEIGHTS = [0.5, 1.0, 1.5, 2.0];
+  var buckets = [[], [], [], []];
+  var diffMax = 255 * 3;           // sum range
+  var weightRange = 1.5;           // 2.0 - 0.5
+
+  for (var y = 0; y < vh; y++) {
+    for (var x = 0; x < vw; x++) {
+      var i = (x + y * vw) * 4;
+      var dr = Math.abs(cur[i]   - prevData[i]);
+      var dg = Math.abs(cur[i+1] - prevData[i+1]);
+      var db = Math.abs(cur[i+2] - prevData[i+2]);
+      var diff = dr + dg + db;     // sum of channels, matches Anna's formula
+      if (diff <= thr) continue;
+
+      // Weight bucket (mapping diff ∈ [thr, diffMax] → 0..3)
+      var normW = (diff - thr) / (diffMax - thr);
+      if (normW < 0) normW = 0; else if (normW > 1) normW = 1;
+      var bucket = Math.min(3, (normW * 4) | 0);
+
+      // angle from smooth noise field, multiplied so directions wrap freely
+      var ang = noise3D(x * ns, y * ns, t) * Math.PI * 4;
+      var px = x * step;
+      var py = y * step;
+      var ex = px + Math.cos(ang) * segLen;
+      var ey = py + Math.sin(ang) * segLen;
+      buckets[bucket].push(px, py, ex, ey);
+    }
+  }
+
+  for (var bw = 0; bw < 4; bw++) {
+    var arr = buckets[bw];
+    if (arr.length === 0) continue;
+    gfxCtx.lineWidth = WEIGHTS[bw];
+    gfxCtx.beginPath();
+    for (var k = 0; k < arr.length; k += 4) {
+      gfxCtx.moveTo(arr[k],     arr[k + 1]);
+      gfxCtx.lineTo(arr[k + 2], arr[k + 3]);
+    }
+    gfxCtx.stroke();
+  }
+
+  // 3) Blit to visible canvas
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(gfx, 0, 0);
+
+  prevData = new Uint8ClampedArray(cur);
+}
+
+function hslToRgb(h, s, l) {
+  var q = l < 0.5 ? l*(1+s) : l+s-l*s, p2 = 2*l-q;
+  function hue2rgb(t) {
+    if (t<0) t+=1; if (t>1) t-=1;
+    if (t<1/6) return p2+(q-p2)*6*t;
+    if (t<1/2) return q;
+    if (t<2/3) return p2+(q-p2)*(2/3-t)*6;
+    return p2;
+  }
+  return [(hue2rgb(h+1/3)*255)|0, (hue2rgb(h)*255)|0, (hue2rgb(h-1/3)*255)|0];
+}
+
+// Camera
+function startCamera() {
+  stopAll();
+  navigator.mediaDevices.getUserMedia({
+    video: { facingMode: facingMode, width:{ideal:1280}, height:{ideal:720} },
+    audio: false
+  }).then(function(s) {
+    stream = s;
+    video.srcObject = stream;
+    video.play();
+    phEl.style.display = 'none';
+    active = true; prevData = null; buf = null;
+    document.getElementById('btn-flip').disabled = false;
+    document.getElementById('btn-rec').disabled  = false;
+    toast(facingMode === 'environment' ? 'rear camera' : 'front camera');
+    function loop() {
+      if (!active) return;
+      if (video.readyState >= 2) processFrame(video);
+      rafId = requestAnimationFrame(loop);
+    }
+    loop();
+  }).catch(function(e) {
+    toast('camera denied');
+    console.error(e);
+  });
+}
+
+function stopAll() {
+  active = false;
+  cancelAnimationFrame(rafId);
+  if (stream) { stream.getTracks().forEach(function(t){ t.stop(); }); stream = null; }
+  document.getElementById('btn-flip').disabled = true;
+  document.getElementById('btn-rec').disabled  = true;
+}
+
+document.getElementById('btn-cam').addEventListener('click', function() {
+  if (stream) {
+    stopAll();
+    phEl.style.display = 'flex';
+    this.classList.remove('active');
+    this.textContent = '\u25b6 camera';
+  } else {
+    this.classList.add('active');
+    this.textContent = '\u25a0 stop';
+    startCamera();
+  }
+});
+
+document.getElementById('btn-flip').addEventListener('click', function() {
+  facingMode = facingMode === 'environment' ? 'user' : 'environment';
+  startCamera();
+});
+
+// Recording
+document.getElementById('btn-rec').addEventListener('click', function() {
+  isRec ? stopRec() : startRec();
+});
+
+function startRec() {
+  recChunks = [];
+  var mimes = ['video/mp4','video/webm;codecs=vp9','video/webm'];
+  var mime = '';
+  for (var i=0; i<mimes.length; i++) {
+    if (MediaRecorder.isTypeSupported(mimes[i])) { mime=mimes[i]; break; }
+  }
+  try {
+    recorder = mime ? new MediaRecorder(canvas.captureStream(30), {mimeType:mime})
+                    : new MediaRecorder(canvas.captureStream(30));
+  } catch(e) {
+    recorder = new MediaRecorder(canvas.captureStream(30));
+  }
+  recorder.ondataavailable = function(e) { if (e.data.size>0) recChunks.push(e.data); };
+  recorder.onstop = function() {
+    recBlob = new Blob(recChunks, {type: recorder.mimeType || 'video/webm'});
+    dlBar.classList.add('show');
+  };
+  recorder.start();
+  isRec = true;
+  recEl.classList.add('show');
+  document.getElementById('btn-rec').classList.add('active');
+  document.getElementById('btn-rec').textContent = '\u23f9 stop rec';
+}
+
+function stopRec() {
+  if (recorder && isRec) recorder.stop();
+  isRec = false;
+  recEl.classList.remove('show');
+  document.getElementById('btn-rec').classList.remove('active');
+  document.getElementById('btn-rec').textContent = '\u23fa record';
+}
+
+document.getElementById('btn-dl').addEventListener('click', function() {
+  if (!recBlob) return;
+  var ext = recBlob.type.includes('mp4') ? 'mp4' : 'webm';
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(recBlob);
+  a.download = 'change-capture-' + Date.now() + '.' + ext;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  dlBar.classList.remove('show');
+  toast('saved!');
+});
+
+document.getElementById('btn-discard').addEventListener('click', function() {
+  recBlob = null; recChunks = [];
+  dlBar.classList.remove('show');
+});
+
+// Upload
+document.getElementById('btn-upload').addEventListener('click', function() {
+  document.getElementById('file-input').click();
+});
+
+document.getElementById('file-input').addEventListener('change', function(e) {
+  var file = e.target.files[0];
+  if (!file) return;
+  stopAll();
+  document.getElementById('btn-cam').classList.remove('active');
+  document.getElementById('btn-cam').textContent = '\u25b6 camera';
+  phEl.style.display = 'none';
+
+  var vid = document.createElement('video');
+  vid.src = URL.createObjectURL(file);
+  vid.muted = true; vid.playsInline = true;
+  vid.onloadedmetadata = function() {
+    vid.play();
+    active = true; prevData = null; buf = null;
+    document.getElementById('btn-rec').disabled = false;
+    toast('processing\u2026', true);
+    function uploadLoop() {
+      if (!active) return;
+      if (vid.ended) {
+        active = false;
+        statEl.classList.remove('show');
+        toast('done'); return;
+      }
+      processFrame(vid);
+      rafId = requestAnimationFrame(uploadLoop);
+    }
+    uploadLoop();
+  };
+  e.target.value = '';
+});
+
+// Clear
+document.getElementById('btn-clear').addEventListener('click', function() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  prevData = null; buf = null;
+  resetGfx();
+});
+</script>
+</body>
+</html>
